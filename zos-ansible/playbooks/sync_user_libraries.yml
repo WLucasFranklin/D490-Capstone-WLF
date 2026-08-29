@@ -1,0 +1,75 @@
+---
+- name: Check existing user library members
+  hosts: zoslab
+  gather_facts: false
+
+  environment: "{{ environment_vars }}"
+
+  collections:
+    - ibm.ibm_zos_core
+
+  vars_files:
+    - ../vars/datasets.yml
+
+  tasks:
+    - name: Validate worker-provided user data
+      ansible.builtin.assert:
+        that:
+          - racf_users is defined
+          - racf_users | length > 0
+          - team_group is defined
+          - team_gid is defined
+        fail_msg: >-
+          The worker did not provide racf_users, team_group, and team_gid.
+
+    - name: Build list of user development libraries
+      ansible.builtin.set_fact:
+        user_libraries: >-
+          {{
+            user_libraries | default([]) +
+            [item.0.userid ~ '.DEV.' ~ item.1.source]
+          }}
+      loop: "{{ racf_users | product(seed_libraries) | list }}"
+      loop_control:
+        label: "{{ item.0.userid }}.DEV.{{ item.1.source }}"
+
+    - name: Show libraries that will be checked
+      ansible.builtin.debug:
+        var: user_libraries
+
+    - name: Find members in TEAM02.SEED.*
+      ibm.ibm_zos_core.zos_find:
+        pds_patterns: "{{ seed_libraries | map(attribute='dataset') | list }}"
+        patterns:
+          - ".*"
+      register: seed_member_results
+
+    - name: Find existing members in each user library
+      ibm.ibm_zos_core.zos_find:
+        pds_patterns:
+          - "{{ item }}"
+        patterns:
+          - ".*"
+      loop: "{{ user_libraries }}"
+      loop_control:
+        label: "{{ item }}"
+      register: user_member_searches
+      failed_when: false
+
+    - name: Combine user library search results
+      ansible.builtin.set_fact:
+        user_member_results:
+          data_sets: >-
+            {{
+              user_member_searches.results
+              | selectattr('data_sets', 'defined')
+              | map(attribute='data_sets')
+              | flatten
+              | list
+            }}
+
+    - name: Copy missing seed members
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/copy_seeds.yml"
+      vars:
+        existing_user_libraries: "{{ user_member_results.data_sets | default([]) }}"

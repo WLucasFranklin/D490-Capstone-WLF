@@ -1,0 +1,8 @@
+flask
+pyyaml
+sqlalchemy 
+pymysql
+gunicorn
+ansible
+boto3
+prometheus-client
